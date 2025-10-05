@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Fruit Recognition</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  body{font-family:Segoe UI, Roboto, Arial; background:#f2f6f8; padding:30px; text-align:center;}
+  .card{display:inline-block; background:#fff; padding:22px 28px; border-radius:12px; box-shadow:0 6px 24px rgba(20,20,40,0.06); max-width:700px;}
+  h1{margin:0 0 10px}
+  .controls{margin-top:14px}
+  .btn{display:inline-block; padding:10px 16px; border-radius:10px; border:0; cursor:pointer; font-weight:600;}
+  .btn-primary{background:#2563eb;color:#fff}
+  .btn-green{background:#16a34a;color:#fff}
+  .btn-gray{background:#e6e9ee;color:#222}
+  input[type=file]{margin-top:10px}
+  #result{margin-top:18px; font-size:18px; font-weight:700}
+  img.preview{margin-top:12px; border-radius:8px; width:220px; box-shadow:0 6px 18px rgba(0,0,0,0.06)}
+  /* spinner */
+  .spinner{width:48px;height:48px;border-radius:50%;display:inline-block;border:5px solid rgba(0,0,0,0.08);border-top-color:#2563eb;animation:spin 1s linear infinite;margin-top:10px;}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .flex{display:flex;gap:18px;align-items:center;justify-content:center;margin-top:14px}
+  video#webcam{border-radius:8px; width:320px; max-width:90%}
+  .small{font-size:13px;color:#666;margin-top:6px}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>🍎 Fruit Recognition</h1>
+    <p class="small">Upload an image or use your webcam. Model: <b>fruit_model.h5</b></p>
+
+    <!-- Upload Form -->
+    <form id="uploadForm" action="/predict" method="post" enctype="multipart/form-data">
+      <input type="file" name="file" accept="image/*" required>
+      <div class="controls">
+        <button class="btn btn-primary" type="submit">Upload & Predict</button>
+      </div>
+    </form>
+
+    <hr style="margin:16px 0" />
+
+    <!-- Webcam controls -->
+    <div>
+      <button id="startWebcam" class="btn btn-green">Start Webcam</button>
+      <button id="capture" class="btn btn-primary" style="display:none">Capture & Predict</button>
+      <button id="stopWebcam" class="btn btn-gray" style="display:none">Stop</button>
+    </div>
+
+    <div class="flex" id="cameraArea" style="display:none">
+      <video id="webcam" autoplay playsinline></video>
+    </div>
+
+    <!-- spinner + result -->
+    <div id="status" style="min-height:72px">
+      <!-- spinner inserted here while predicting -->
+    </div>
+
+    <!-- show prediction (server-rendered or AJAX) -->
+    {% if prediction %}
+      <div id="result">Result: {{ prediction }}</div>
+      <img class="preview" src="{{ url_for('static', filename='uploaded/' + image) }}" alt="uploaded">
+    {% else %}
+      <div id="result" style="display:none"></div>
+    {% endif %}
+  </div>
+
+<script>
+const startBtn = document.getElementById('startWebcam');
+const stopBtn = document.getElementById('stopWebcam');
+const captureBtn = document.getElementById('capture');
+const webcamVideo = document.getElementById('webcam');
+const cameraArea = document.getElementById('cameraArea');
+const statusDiv = document.getElementById('status');
+let stream = null;
+
+startBtn.addEventListener('click', async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    webcamVideo.srcObject = stream;
+    cameraArea.style.display = 'flex';
+    captureBtn.style.display = 'inline-block';
+    stopBtn.style.display = 'inline-block';
+    startBtn.style.display = 'none';
+  } catch (err) {
+    alert('Cannot access webcam: ' + err.message);
+  }
+});
+
+stopBtn.addEventListener('click', () => {
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  webcamVideo.srcObject = null;
+  cameraArea.style.display = 'none';
+  captureBtn.style.display = 'none';
+  stopBtn.style.display = 'none';
+  startBtn.style.display = 'inline-block';
+});
+
+captureBtn.addEventListener('click', async () => {
+  if (!stream) return;
+  // show spinner
+  statusDiv.innerHTML = '<div class="spinner"></div><div class="small">Predicting...</div>';
+  // capture frame to canvas
+  const canvas = document.createElement('canvas');
+  canvas.width = webcamVideo.videoWidth;
+  canvas.height = webcamVideo.videoHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(webcamVideo, 0, 0, canvas.width, canvas.height);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+
+  try {
+    const resp = await fetch('/predict', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({image: dataUrl})
+    });
+    const json = await resp.json();
+    if (json.error) {
+      statusDiv.innerHTML = '<div class="small">Error: ' + json.error + '</div>';
+      return;
+    }
+    // show result and image
+    statusDiv.innerHTML = `<div id="result">Result: <b>${json.prediction} (${json.confidence}%)</b></div>
+                           <img class="preview" src="/static/uploaded/${json.image}" alt="captured">`;
+  } catch (e) {
+    statusDiv.innerHTML = '<div class="small">Prediction failed: ' + e + '</div>';
+  }
+});
+</script>
+</body>
+</html>
